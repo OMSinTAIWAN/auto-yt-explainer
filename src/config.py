@@ -32,7 +32,7 @@ class Settings:
 def load_settings() -> Settings:
     return Settings(
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip(),
         pixabay_api_key=os.getenv("PIXABAY_API_KEY", "").strip(),
         youtube_client_id=os.getenv("YOUTUBE_CLIENT_ID", "").strip(),
         youtube_client_secret=os.getenv("YOUTUBE_CLIENT_SECRET", "").strip(),
