@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets & local config
+.env
+client_secret.json
+token.json
+
+# Generated outputs
+output/
+*.mp4
+*.mp3
+*.srt
+*.ass

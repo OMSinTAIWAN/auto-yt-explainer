@@ -1,0 +1,97 @@
+name: Weekly Auto YouTube Explainer
+
+on:
+  schedule:
+    # 每週六台灣時間早上 08:00（UTC 00:00）自動執行
+    - cron: "0 0 * * 6"
+  workflow_dispatch:
+    inputs:
+      test_mode:
+        description: "快速測試模式（約 45~60 秒短片）"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      skip_upload:
+        description: "只產出影片不上傳 YouTube"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg and Traditional Chinese fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          fc-cache -fv
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Auto YouTube Explainer Agent
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ vars.YOUTUBE_PRIVACY_STATUS || 'unlisted' }}
+          TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
+          TTS_VOICE: ${{ vars.TTS_VOICE || 'zh-TW-HsiaoChenNeural' }}
+          TTS_RATE: ${{ vars.TTS_RATE || '+5%' }}
+          TARGET_DURATION_MINUTES: ${{ vars.TARGET_DURATION_MINUTES || '7' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          ARGS=""
+          if [ "${{ github.event.inputs.test_mode }}" = "true" ]; then
+            ARGS="$ARGS --test-mode"
+          fi
+          if [ "${{ github.event.inputs.skip_upload }}" = "true" ]; then
+            ARGS="$ARGS --skip-upload"
+          fi
+          python -m src.main $ARGS
+
+      - name: Upload generated video as Artifact (for preview/testing)
+        if: ${{ github.event.inputs.skip_upload == 'true' || github.event.inputs.test_mode == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-video
+          path: |
+            output/*/final_video.mp4
+            output/*/storyboard.json
+            output/*/subtitles.srt
+          retention-days: 7
+
+      - name: Commit updated topics.yaml
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet topics.yaml; then
+            git add topics.yaml
+            git commit -m "chore: mark weekly topic as published"
+            git push
+          fi
