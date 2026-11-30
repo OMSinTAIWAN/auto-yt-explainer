@@ -8,31 +8,71 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 
+def _discover_fallback_models(client: genai.Client, primary_model: str) -> list[str]:
+    candidates = [primary_model]
+    try:
+        discovered: list[str] = []
+        for m in client.models.list():
+            name = (getattr(m, "name", "") or "").replace("models/", "")
+            actions = getattr(m, "supported_actions", None) or []
+            if not name or name == primary_model:
+                continue
+            low = name.lower()
+            if "flash" not in low:
+                continue
+            if any(skip in low for skip in ("image", "tts", "audio", "live", "embedding", "computer", "robotics")):
+                continue
+            if actions and "generateContent" not in actions:
+                continue
+            discovered.append(name)
+        # 優先把較不擁擠的 lite 版本與新版 flash 放前面
+        discovered.sort(key=lambda n: (0 if "lite" in n.lower() else 1, n), reverse=False)
+        for name in discovered:
+            if name not in candidates:
+                candidates.append(name)
+    except Exception as exc:
+        print(f"[Warn] 無法自動列舉備援模型：{exc}")
+    return candidates
+
+
 def _generate_with_retry(
     client: genai.Client,
     model: str,
     contents: str,
     config: types.GenerateContentConfig,
-    max_attempts: int = 5,
+    max_attempts_per_model: int = 2,
 ):
-    delays = [10, 20, 30, 45]
+    candidate_models = _discover_fallback_models(client, model)
     last_exc: Exception | None = None
-    for attempt in range(1, max_attempts + 1):
-        try:
-            return client.models.generate_content(
-                model=model,
-                contents=contents,
-                config=config,
-            )
-        except Exception as exc:
-            last_exc = exc
-            msg = str(exc)
-            is_retryable = any(k in msg for k in ("503", "UNAVAILABLE", "500", "429", "overloaded"))
-            if not is_retryable or attempt == max_attempts:
+
+    for candidate in candidate_models:
+        for attempt in range(1, max_attempts_per_model + 1):
+            try:
+                resp = client.models.generate_content(
+                    model=candidate,
+                    contents=contents,
+                    config=config,
+                )
+                if candidate != model:
+                    print(f"[Info] 已自動切換至備援模型：{candidate}")
+                return resp
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc)
+                is_transient = any(
+                    k in msg
+                    for k in ("503", "UNAVAILABLE", "500", "overloaded", "disconnected", "RemoteProtocolError")
+                )
+                is_switchable = is_transient or any(k in msg for k in ("404", "429", "NOT_FOUND", "RESOURCE_EXHAUSTED"))
+                if is_transient and attempt < max_attempts_per_model:
+                    print(f"[Retry] {candidate} 暫時忙碌（第 {attempt}/{max_attempts_per_model} 次），8 秒後重試...")
+                    time.sleep(8)
+                    continue
+                if is_switchable:
+                    print(f"[Switch] {candidate} 無法使用（{type(exc).__name__}），嘗試下一個可用模型...")
+                    break
                 raise
-            wait_sec = delays[min(attempt - 1, len(delays) - 1)]
-            print(f"[Retry] Gemini 暫時忙碌（第 {attempt}/{max_attempts} 次），{wait_sec} 秒後重試...")
-            time.sleep(wait_sec)
+
     raise last_exc  # type: ignore[misc]
 
 
