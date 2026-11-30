@@ -1,8 +1,39 @@
 from __future__ import annotations
 
+import os
+import time
+
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
+
+
+def _generate_with_retry(
+    client: genai.Client,
+    model: str,
+    contents: str,
+    config: types.GenerateContentConfig,
+    max_attempts: int = 5,
+):
+    delays = [10, 20, 30, 45]
+    last_exc: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc)
+            is_retryable = any(k in msg for k in ("503", "UNAVAILABLE", "500", "429", "overloaded"))
+            if not is_retryable or attempt == max_attempts:
+                raise
+            wait_sec = delays[min(attempt - 1, len(delays) - 1)]
+            print(f"[Retry] Gemini 暫時忙碌（第 {attempt}/{max_attempts} 次），{wait_sec} 秒後重試...")
+            time.sleep(wait_sec)
+    raise last_exc  # type: ignore[misc]
 
 
 class Scene(BaseModel):
@@ -47,23 +78,32 @@ def research_and_generate_storyboard(
 2. 拆分成 4～6 個有邏輯脈絡的章節大綱。
 3. 風格像高品質的科普/科技/財經深度解說頻道。
 """
-    try:
-        research_resp = client.models.generate_content(
+    use_search = os.getenv("ENABLE_GOOGLE_SEARCH", "false").strip().lower() == "true"
+    if use_search:
+        try:
+            research_resp = _generate_with_retry(
+                client=client,
+                model=gemini_model,
+                contents=research_prompt,
+                config=types.GenerateContentConfig(
+                    tools=[types.Tool(google_search=types.GoogleSearch())],
+                    temperature=0.4,
+                ),
+            )
+        except Exception as exc:
+            print(f"[Warn] Google Search Grounding 呼叫失敗（{exc}），自動降級為一般模式研究...")
+            research_resp = _generate_with_retry(
+                client=client,
+                model=gemini_model,
+                contents=research_prompt,
+                config=types.GenerateContentConfig(temperature=0.4),
+            )
+    else:
+        research_resp = _generate_with_retry(
+            client=client,
             model=gemini_model,
             contents=research_prompt,
-            config=types.GenerateContentConfig(
-                tools=[types.Tool(google_search=types.GoogleSearch())],
-                temperature=0.4,
-            ),
-        )
-    except Exception as exc:
-        print(f"[Warn] Google Search Grounding 呼叫失敗（{exc}），自動降級為一般模式研究...")
-        research_resp = client.models.generate_content(
-            model=gemini_model,
-            contents=research_prompt,
-            config=types.GenerateContentConfig(
-                temperature=0.4,
-            ),
+            config=types.GenerateContentConfig(temperature=0.4),
         )
     research_notes = research_resp.text or ""
 
@@ -92,7 +132,8 @@ def research_and_generate_storyboard(
 {research_notes}
 """
 
-    storyboard_resp = client.models.generate_content(
+    storyboard_resp = _generate_with_retry(
+        client=client,
         model=gemini_model,
         contents=storyboard_prompt,
         config=types.GenerateContentConfig(
