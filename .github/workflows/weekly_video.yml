@@ -22,6 +22,11 @@ on:
         options:
           - "false"
           - "true"
+      gemini_model:
+        description: "指定 Gemini 模型（留空則用預設 gemini-3.8-flash）"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -53,7 +58,7 @@ jobs:
       - name: Run Auto YouTube Explainer Agent
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
+          GEMINI_MODEL: ${{ github.event.inputs.gemini_model || vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}

@@ -47,14 +47,24 @@ def research_and_generate_storyboard(
 2. 拆分成 4～6 個有邏輯脈絡的章節大綱。
 3. 風格像高品質的科普/科技/財經深度解說頻道。
 """
-    research_resp = client.models.generate_content(
-        model=gemini_model,
-        contents=research_prompt,
-        config=types.GenerateContentConfig(
-            tools=[types.Tool(google_search=types.GoogleSearch())],
-            temperature=0.4,
-        ),
-    )
+    try:
+        research_resp = client.models.generate_content(
+            model=gemini_model,
+            contents=research_prompt,
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                temperature=0.4,
+            ),
+        )
+    except Exception as exc:
+        print(f"[Warn] Google Search Grounding 呼叫失敗（{exc}），自動降級為一般模式研究...")
+        research_resp = client.models.generate_content(
+            model=gemini_model,
+            contents=research_prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.4,
+            ),
+        )
     research_notes = research_resp.text or ""
 
     # 階段 2：轉化為分鏡腳本 JSON
