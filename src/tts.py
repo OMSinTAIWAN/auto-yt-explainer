@@ -213,17 +213,16 @@ class GeminiTTSProvider(TTSProvider):
         output_audio_path: Path,
         delivery_style: str = "",
     ) -> float:
-        style = delivery_style.strip() or "自然流暢、語調富有抑揚頓挫的台灣繁體中文說書口吻"
-        prompt = (
-            f"請只朗讀下方的台灣繁體中文旁白，不要加入任何額外的開頭、結尾或說明。\n"
-            f"語氣與節奏指示：{style}\n\n"
-            f"{text}"
-        )
+        # Gemini 3.8 Flash TTS 會嚴格把 text 當成逐字朗讀稿，絕不可把指令混進 text！
+        # 語氣風格必須透過 speech_metadata.style 傳遞；若 SDK/端點不支援則只傳純旁白 text。
+        style = delivery_style.strip() or "natural, engaging storytelling tone"
+        clean_text = text.strip()
 
         delays = [5, 10, 20]
         last_exc: Exception | None = None
         use_speech_config = True
-        for attempt in range(1, 4):
+        use_speech_metadata = True
+        for attempt in range(1, 5):
             try:
                 if use_speech_config:
                     cfg = types.GenerateContentConfig(
@@ -239,9 +238,24 @@ class GeminiTTSProvider(TTSProvider):
                 else:
                     cfg = types.GenerateContentConfig(response_modalities=["AUDIO"])
 
+                if use_speech_metadata:
+                    request_contents = [
+                        {
+                            "role": "user",
+                            "parts": [
+                                {
+                                    "text": clean_text,
+                                    "speech_metadata": {"style": style},
+                                }
+                            ],
+                        }
+                    ]
+                else:
+                    request_contents = clean_text
+
                 response = self.client.models.generate_content(
                     model=self.model,
-                    contents=prompt,
+                    contents=request_contents,
                     config=cfg,
                 )
                 audio_bytes, mime_type = self._extract_audio_bytes(response)
@@ -249,17 +263,25 @@ class GeminiTTSProvider(TTSProvider):
                 return probe_duration(output_audio_path)
             except Exception as exc:
                 last_exc = exc
-                if "speechConfig" in str(exc) and use_speech_config:
+                err_str = str(exc)
+                if use_speech_metadata and any(
+                    k in err_str
+                    for k in ("speech_metadata", "Extra inputs", "validation error", "INVALID_ARGUMENT", "Unknown name")
+                ):
+                    print("[Warn] 目前 SDK/端點不支援 speech_metadata，改用純旁白文字重試...")
+                    use_speech_metadata = False
+                    continue
+                if "speechConfig" in err_str and use_speech_config:
                     print("[Warn] 目前端點不接受 speechConfig，改用純 AUDIO 模式重試...")
                     use_speech_config = False
                     continue
-                if attempt < 3:
-                    wait_sec = delays[attempt - 1]
-                    print(f"[Retry] Gemini TTS 合成暫時失敗（第 {attempt}/3 次），{wait_sec} 秒後重試：{exc}")
+                if attempt < 4:
+                    wait_sec = delays[min(attempt - 1, len(delays) - 1)]
+                    print(f"[Retry] Gemini TTS 合成暫時失敗（第 {attempt}/4 次），{wait_sec} 秒後重試：{exc}")
                     time.sleep(wait_sec)
 
         print(f"[Warn] Gemini TTS 多次失敗（{last_exc}），此段改由 Edge TTS 補位合成...")
-        return self.fallback.synthesize_scene(text, output_audio_path)
+        return self.fallback.synthesize_scene(clean_text, output_audio_path)
 
 
 def create_tts_provider(
