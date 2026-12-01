@@ -71,7 +71,8 @@ def main() -> None:
         print(f"[1/6] 挑選主題：{topic_title}")
 
     # 2. 聯網研究 + 生成結構化分鏡
-    print("[2/6] 正在呼叫 Gemini 聯網研究並撰寫分鏡腳本...")
+    search_label = "（已開啟 Google Search 聯網）" if settings.enable_google_search else "（未開啟聯網）"
+    print(f"[2/6] 正在呼叫 Gemini 進行研究並撰寫分鏡腳本{search_label}...")
     research_notes, storyboard = research_and_generate_storyboard(
         topic_title=topic_title,
         topic_notes=topic_notes,
@@ -79,6 +80,7 @@ def main() -> None:
         gemini_model=settings.gemini_model,
         target_duration_minutes=settings.target_duration_minutes,
         test_mode=args.test_mode,
+        enable_google_search=settings.enable_google_search,
     )
     (run_dir / "research_notes.md").write_text(research_notes, encoding="utf-8")
     (run_dir / "storyboard.json").write_text(
@@ -88,12 +90,28 @@ def main() -> None:
     print(f"      影片標題：{storyboard.video_title}（共 {len(storyboard.scenes)} 個分鏡）")
 
     # 3. 逐段語音合成 + 字幕時間軸
-    print(f"[3/6] 正在使用 {settings.tts_provider} ({settings.tts_voice}) 合成旁白...")
-    tts = create_tts_provider(settings.tts_provider, settings.tts_voice, settings.tts_rate)
+    active_voice = (
+        f"{settings.gemini_tts_model} / {settings.gemini_tts_voice}"
+        if settings.tts_provider == "gemini"
+        else settings.tts_voice
+    )
+    print(f"[3/6] 正在使用 {settings.tts_provider} ({active_voice}) 合成旁白...")
+    tts = create_tts_provider(
+        provider_name=settings.tts_provider,
+        voice=settings.tts_voice,
+        rate=settings.tts_rate,
+        gemini_api_key=settings.gemini_api_key,
+        gemini_tts_model=settings.gemini_tts_model,
+        gemini_tts_voice=settings.gemini_tts_voice,
+    )
     scene_audios: list[SynthesizedSceneAudio] = []
     for idx, scene in enumerate(storyboard.scenes):
         audio_path = run_dir / "audio" / f"scene_{idx:03d}.mp3"
-        duration = tts.synthesize_scene(scene.narration, audio_path)
+        duration = tts.synthesize_scene(
+            scene.narration,
+            audio_path,
+            delivery_style=scene.delivery_style,
+        )
         subs = build_proportional_subtitles(scene.narration, duration)
         scene_audios.append(
             SynthesizedSceneAudio(

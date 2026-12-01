@@ -3,11 +3,15 @@ from __future__ import annotations
 import asyncio
 import re
 import subprocess
+import time
+import wave
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
 import edge_tts
+from google import genai
+from google.genai import types
 
 
 @dataclass
@@ -20,13 +24,14 @@ class SynthesizedSceneAudio:
 
 
 class TTSProvider(ABC):
-    """抽象配音介面：預設使用免費 Edge TTS，日後可無痛替換為 ElevenLabs / OpenAI / Gemini TTS。"""
+    """抽象配音介面：支援 Gemini 3.8 Flash TTS（含情緒導演指令）與免費 Edge TTS。"""
 
     @abstractmethod
     def synthesize_scene(
         self,
         text: str,
         output_audio_path: Path,
+        delivery_style: str = "",
     ) -> float:
         """合成單段旁白音檔並回傳精確秒數。"""
         raise NotImplementedError
@@ -117,18 +122,157 @@ class EdgeTTSProvider(TTSProvider):
         communicate = edge_tts.Communicate(text=text, voice=self.voice, rate=self.rate)
         await communicate.save(str(output_audio_path))
 
-    def synthesize_scene(self, text: str, output_audio_path: Path) -> float:
+    def synthesize_scene(
+        self,
+        text: str,
+        output_audio_path: Path,
+        delivery_style: str = "",
+    ) -> float:
         output_audio_path.parent.mkdir(parents=True, exist_ok=True)
         asyncio.run(self._save_async(text, output_audio_path))
         return probe_duration(output_audio_path)
 
 
-def create_tts_provider(provider_name: str, voice: str, rate: str) -> TTSProvider:
+class GeminiTTSProvider(TTSProvider):
+    """
+    使用 Gemini 3.8 Flash TTS（支援自然語言情緒導演指令與抑揚頓挫）。
+    若單段重試仍失敗，會自動降級由 EdgeTTSProvider 補位，確保整支影片不會中斷。
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gemini-3.8-flash-tts",
+        voice_name: str = "Kore",
+        fallback_edge_voice: str = "zh-TW-HsiaoChenNeural",
+        fallback_edge_rate: str = "+5%",
+    ) -> None:
+        self.client = genai.Client(api_key=api_key)
+        self.model = model
+        self.voice_name = voice_name
+        self.fallback = EdgeTTSProvider(voice=fallback_edge_voice, rate=fallback_edge_rate)
+
+    @staticmethod
+    def _extract_audio_bytes(response) -> tuple[bytes, str]:
+        for candidate in getattr(response, "candidates", None) or []:
+            content = getattr(candidate, "content", None)
+            for part in getattr(content, "parts", None) or []:
+                inline = getattr(part, "inline_data", None)
+                if inline and getattr(inline, "data", None):
+                    return inline.data, (getattr(inline, "mime_type", "") or "")
+        raise RuntimeError("Gemini TTS 回應中沒有包含音訊資料")
+
+    @staticmethod
+    def _convert_to_mp3(raw_audio_bytes: bytes, mime_type: str, output_mp3: Path) -> None:
+        output_mp3.parent.mkdir(parents=True, exist_ok=True)
+        temp_wav = output_mp3.with_suffix(".tmp.wav")
+
+        if "audio/mpeg" in mime_type or "audio/mp3" in mime_type:
+            output_mp3.write_bytes(raw_audio_bytes)
+            return
+
+        if "audio/pcm" in mime_type or "audio/l16" in mime_type.lower() or not raw_audio_bytes.startswith(b"RIFF"):
+            # 解析取樣率（預設 24000 Hz, 16-bit mono PCM）
+            rate_match = re.search(r"rate=(\d+)", mime_type)
+            sample_rate = int(rate_match.group(1)) if rate_match else 24000
+            with wave.open(str(temp_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sample_rate)
+                wf.writeframes(raw_audio_bytes)
+        else:
+            temp_wav.write_bytes(raw_audio_bytes)
+
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(temp_wav),
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "192k",
+                str(output_mp3),
+            ],
+            check=True,
+        )
+        temp_wav.unlink(missing_ok=True)
+
+    def synthesize_scene(
+        self,
+        text: str,
+        output_audio_path: Path,
+        delivery_style: str = "",
+    ) -> float:
+        style = delivery_style.strip() or "自然流暢、語調富有抑揚頓挫的台灣繁體中文說書口吻"
+        prompt = (
+            f"請只朗讀下方的台灣繁體中文旁白，不要加入任何額外的開頭、結尾或說明。\n"
+            f"語氣與節奏指示：{style}\n\n"
+            f"{text}"
+        )
+
+        delays = [5, 10, 20]
+        last_exc: Exception | None = None
+        for attempt in range(1, 4):
+            try:
+                response = self.client.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_modalities=["AUDIO"],
+                        speech_config=types.SpeechConfig(
+                            voice_config=types.VoiceConfig(
+                                prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                                    voice_name=self.voice_name
+                                )
+                            )
+                        ),
+                    ),
+                )
+                audio_bytes, mime_type = self._extract_audio_bytes(response)
+                self._convert_to_mp3(audio_bytes, mime_type, output_audio_path)
+                return probe_duration(output_audio_path)
+            except Exception as exc:
+                last_exc = exc
+                if attempt < 3:
+                    wait_sec = delays[attempt - 1]
+                    print(f"[Retry] Gemini TTS 合成暫時失敗（第 {attempt}/3 次），{wait_sec} 秒後重試：{exc}")
+                    time.sleep(wait_sec)
+
+        print(f"[Warn] Gemini TTS 多次失敗（{last_exc}），此段改由 Edge TTS 補位合成...")
+        return self.fallback.synthesize_scene(text, output_audio_path)
+
+
+def create_tts_provider(
+    provider_name: str,
+    voice: str,
+    rate: str,
+    gemini_api_key: str = "",
+    gemini_tts_model: str = "gemini-3.8-flash-tts",
+    gemini_tts_voice: str = "Kore",
+) -> TTSProvider:
+    if provider_name == "gemini":
+        if not gemini_api_key:
+            raise ValueError("使用 TTS_PROVIDER=gemini 需要設定 GEMINI_API_KEY")
+        return GeminiTTSProvider(
+            api_key=gemini_api_key,
+            model=gemini_tts_model,
+            voice_name=gemini_tts_voice,
+            fallback_edge_voice=voice,
+            fallback_edge_rate=rate,
+        )
     if provider_name == "edge":
         return EdgeTTSProvider(voice=voice, rate=rate)
     raise ValueError(
-        f"尚未實作的 TTS_PROVIDER: {provider_name}。目前支援 'edge'，"
-        "你可以在 src/tts.py 新增自訂 TTSProvider 子類。"
+        f"尚未實作的 TTS_PROVIDER: {provider_name}。目前支援 'gemini' 與 'edge'。"
     )
 
 

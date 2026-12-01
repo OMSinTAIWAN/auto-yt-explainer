@@ -59,12 +59,15 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ github.event.inputs.gemini_model || vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
+          ENABLE_GOOGLE_SEARCH: ${{ vars.ENABLE_GOOGLE_SEARCH || 'true' }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           YOUTUBE_PRIVACY_STATUS: ${{ vars.YOUTUBE_PRIVACY_STATUS || 'unlisted' }}
-          TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'edge' }}
+          TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'gemini' }}
+          GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' }}
+          GEMINI_TTS_VOICE: ${{ vars.GEMINI_TTS_VOICE || 'Kore' }}
           TTS_VOICE: ${{ vars.TTS_VOICE || 'zh-TW-HsiaoChenNeural' }}
           TTS_RATE: ${{ vars.TTS_RATE || '+5%' }}
           TARGET_DURATION_MINUTES: ${{ vars.TARGET_DURATION_MINUTES || '7' }}

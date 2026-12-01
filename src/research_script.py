@@ -79,6 +79,10 @@ def _generate_with_retry(
 class Scene(BaseModel):
     chapter: str = Field(description="此片段所屬的章節名稱（繁體中文，用於 YouTube 章節時間軸）")
     narration: str = Field(description="自然流暢的台灣繁體中文口語旁白，約 45～75 字（約 10～15 秒）")
+    delivery_style: str = Field(
+        default="自然流暢、語調有抑揚頓挫的說書口吻",
+        description="給語音模型的語氣與情緒導演指令（繁體中文短句，例如「開頭壓低聲音製造懸念，在轉折處停頓」或「語氣轉為興奮清晰，強調重點數據」）",
+    )
     broll_keywords: list[str] = Field(
         description="2 到 3 組簡短具體的英文 Pixabay 影片搜尋關鍵字（每組 1～3 個字，例如 'laptop coding'、'city night'、'server room'），避免抽象長句"
     )
@@ -98,6 +102,7 @@ def research_and_generate_storyboard(
     gemini_model: str,
     target_duration_minutes: int = 7,
     test_mode: bool = False,
+    enable_google_search: bool = True,
 ) -> tuple[str, VideoStoryboard]:
     """
     兩階段生成：
@@ -118,7 +123,7 @@ def research_and_generate_storyboard(
 2. 拆分成 4～6 個有邏輯脈絡的章節大綱。
 3. 風格像高品質的科普/科技/財經深度解說頻道。
 """
-    use_search = os.getenv("ENABLE_GOOGLE_SEARCH", "false").strip().lower() == "true"
+    use_search = enable_google_search
     if use_search:
         try:
             research_resp = _generate_with_retry(
