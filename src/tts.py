@@ -147,7 +147,8 @@ class GeminiTTSProvider(TTSProvider):
         fallback_edge_voice: str = "zh-TW-HsiaoChenNeural",
         fallback_edge_rate: str = "+5%",
     ) -> None:
-        self.client = genai.Client(api_key=api_key)
+        # Gemini TTS 的 speech_config 需要使用 v1beta API 版本
+        self.client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
         self.model = model
         self.voice_name = voice_name
         self.fallback = EdgeTTSProvider(voice=fallback_edge_voice, rate=fallback_edge_rate)
@@ -221,12 +222,11 @@ class GeminiTTSProvider(TTSProvider):
 
         delays = [5, 10, 20]
         last_exc: Exception | None = None
+        use_speech_config = True
         for attempt in range(1, 4):
             try:
-                response = self.client.models.generate_content(
-                    model=self.model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
+                if use_speech_config:
+                    cfg = types.GenerateContentConfig(
                         response_modalities=["AUDIO"],
                         speech_config=types.SpeechConfig(
                             voice_config=types.VoiceConfig(
@@ -235,13 +235,24 @@ class GeminiTTSProvider(TTSProvider):
                                 )
                             )
                         ),
-                    ),
+                    )
+                else:
+                    cfg = types.GenerateContentConfig(response_modalities=["AUDIO"])
+
+                response = self.client.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                    config=cfg,
                 )
                 audio_bytes, mime_type = self._extract_audio_bytes(response)
                 self._convert_to_mp3(audio_bytes, mime_type, output_audio_path)
                 return probe_duration(output_audio_path)
             except Exception as exc:
                 last_exc = exc
+                if "speechConfig" in str(exc) and use_speech_config:
+                    print("[Warn] 目前端點不接受 speechConfig，改用純 AUDIO 模式重試...")
+                    use_speech_config = False
+                    continue
                 if attempt < 3:
                     wait_sec = delays[attempt - 1]
                     print(f"[Retry] Gemini TTS 合成暫時失敗（第 {attempt}/3 次），{wait_sec} 秒後重試：{exc}")
