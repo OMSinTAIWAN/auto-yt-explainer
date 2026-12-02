@@ -50,7 +50,7 @@ def load_settings() -> Settings:
         gemini_tts_model=os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip(),
         gemini_tts_voice=os.getenv("GEMINI_TTS_VOICE", "Kore").strip(),
         gemini_tts_speed=float(os.getenv("GEMINI_TTS_SPEED", "1.18")),
-        gemini_image_model=os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip(),
+        gemini_image_model=os.getenv("GEMINI_IMAGE_MODEL", "gemini-2.5-flash-image").strip(),
         target_duration_minutes=int(os.getenv("TARGET_DURATION_MINUTES", "10")),
         telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
         telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),

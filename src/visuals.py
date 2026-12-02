@@ -113,10 +113,17 @@ class EditorialImageGenerator:
                 elif any(k in low for k in ("image", "banana")) and "embedding" not in low:
                     gemini_imgs.append(name)
 
-            gemini_imgs.sort(reverse=True)
+            # 強制優先選擇便宜的 flash / nano 生圖模型，把較貴的 pro 排最後
+            gemini_imgs.sort(
+                key=lambda n: (
+                    0 if ("flash" in n.lower() or "nano" in n.lower()) else (2 if "pro" in n.lower() else 1),
+                    n,
+                )
+            )
             imagen_imgs.sort(reverse=True)
             for g in gemini_imgs:
-                add(g, "gemini")
+                if "pro" not in g.lower():
+                    add(g, "gemini")
             for im in imagen_imgs:
                 add(im, "imagen")
         except Exception as exc:
