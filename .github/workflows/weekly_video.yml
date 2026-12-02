@@ -68,6 +68,7 @@ jobs:
           TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'gemini' }}
           GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' }}
           GEMINI_TTS_VOICE: ${{ vars.GEMINI_TTS_VOICE || 'Kore' }}
+          GEMINI_IMAGE_MODEL: ${{ vars.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-image' }}
           TTS_VOICE: ${{ vars.TTS_VOICE || 'zh-TW-HsiaoChenNeural' }}
           TTS_RATE: ${{ vars.TTS_RATE || '+5%' }}
           TARGET_DURATION_MINUTES: ${{ vars.TARGET_DURATION_MINUTES || '7' }}
@@ -91,7 +92,7 @@ jobs:
           path: |
             output/*/final_video.mp4
             output/*/storyboard.json
-            output/*/subtitles.srt
+            output/*/subtitles.ass
           retention-days: 7
 
       - name: Commit updated topics.yaml

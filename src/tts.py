@@ -6,7 +6,7 @@ import subprocess
 import time
 import wave
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import edge_tts
@@ -21,6 +21,7 @@ class SynthesizedSceneAudio:
     audio_path: Path
     duration_sec: float
     subtitle_chunks: list[tuple[float, float, str]]  # (rel_start, rel_end, text)
+    highlight_words: list[str] = field(default_factory=list)
 
 
 class TTSProvider(ABC):
@@ -326,6 +327,76 @@ def format_chapter_time(seconds: float) -> str:
     if hours > 0:
         return f"{hours:02d}:{minutes:02d}:{secs:02d}"
     return f"{minutes:02d}:{secs:02d}"
+
+
+def format_ass_time(seconds: float) -> str:
+    cs_total = max(0, int(round(seconds * 100)))
+    hours = cs_total // 360_000
+    minutes = (cs_total % 360_000) // 6_000
+    secs = (cs_total % 6_000) // 100
+    cs = cs_total % 100
+    return f"{hours}:{minutes:02d}:{secs:02d}.{cs:02d}"
+
+
+def _apply_ass_highlights(text: str, highlight_words: list[str]) -> str:
+    # 跳脫 ASS 特殊大括號
+    escaped = text.replace("{", r"\{").replace("}", r"\}")
+    # 依字數由長到短取代，避免短詞先截斷長詞
+    words = sorted({w.strip() for w in highlight_words if w and w.strip()}, key=len, reverse=True)
+    for w in words:
+        if w in escaped:
+            # ASS 顏色格式為 &HBBGGRR&：&H335BFF& 為亮暖橘紅 (#FF5B33)
+            escaped = escaped.replace(w, f"{{\\c&H335BFF&\\b1}}{w}{{\\r}}")
+    return escaped
+
+
+def write_master_ass_and_chapters(
+    scene_audios: list[SynthesizedSceneAudio],
+    ass_path: Path,
+) -> list[tuple[str, str]]:
+    """
+    合併所有分鏡字幕成 1920x1080 高畫質 ASS 檔（支援重點關鍵字橘紅高亮），
+    並回傳 YouTube 章節列表 [(timestamp, chapter_name), ...]。
+    """
+    header = """[Script Info]
+Title: Auto YouTube Explainer Subtitles
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Noto Sans CJK TC,64,&H00FFFFFF,&H000000FF,&H0014161A,&H96000000,-1,0,0,0,100,100,1,0,1,4.5,2.5,2,90,90,66,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    events: list[str] = []
+    chapters: list[tuple[str, str]] = []
+    last_chapter: str | None = None
+    offset = 0.0
+
+    for scene in scene_audios:
+        if scene.chapter and scene.chapter != last_chapter:
+            chapters.append((format_chapter_time(offset), scene.chapter))
+            last_chapter = scene.chapter
+
+        for rel_start, rel_end, text in scene.subtitle_chunks:
+            abs_start = offset + rel_start
+            abs_end = offset + rel_end
+            if abs_end - abs_start < 0.05:
+                continue
+            styled_text = _apply_ass_highlights(text, scene.highlight_words)
+            events.append(
+                f"Dialogue: 0,{format_ass_time(abs_start)},{format_ass_time(abs_end)},Default,,0,0,0,,{styled_text}"
+            )
+
+        offset += scene.duration_sec
+
+    ass_path.parent.mkdir(parents=True, exist_ok=True)
+    ass_path.write_text(header + "\n".join(events) + "\n", encoding="utf-8")
+    return chapters
 
 
 def write_master_srt_and_chapters(

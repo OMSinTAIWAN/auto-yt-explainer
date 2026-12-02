@@ -20,13 +20,12 @@ def _discover_fallback_models(client: genai.Client, primary_model: str) -> list[
             low = name.lower()
             if "flash" not in low:
                 continue
-            if any(skip in low for skip in ("image", "tts", "audio", "live", "embedding", "computer", "robotics")):
+            if any(skip in low for skip in ("image", "tts", "audio", "live", "embedding", "computer", "robotics", "banana")):
                 continue
             if actions and "generateContent" not in actions:
                 continue
             discovered.append(name)
-        # 優先把較不擁擠的 lite 版本與新版 flash 放前面
-        discovered.sort(key=lambda n: (0 if "lite" in n.lower() else 1, n), reverse=False)
+        discovered.sort(key=lambda n: (0 if "lite" in n.lower() else 1, n))
         for name in discovered:
             if name not in candidates:
                 candidates.append(name)
@@ -76,20 +75,55 @@ def _generate_with_retry(
     raise last_exc  # type: ignore[misc]
 
 
+class CalloutBadge(BaseModel):
+    text: str = Field(description="簡短精準的重點數據或來源標註（繁體中文，8～18 字，例如 '玻璃佔比 74.2%' 或 'IEA 2025 報告'）")
+    tone: str = Field(description="'cream'（米白：客觀規格/來源）或 'gold'（暖黃：核心數字/結論）")
+
+
+class ChartBar(BaseModel):
+    label: str = Field(description="長條圖項目名稱（繁體中文，2～8 字）")
+    value: float = Field(description="數值大小（正數，用於決定長條比例）")
+    display_value: str = Field(description="顯示在長條旁的數值文字（例如 '74.2%' 或 '120 萬'）")
+    highlight: bool = Field(description="是否將此長條以暖橘紅標示為重點")
+
+
+class ChartSpec(BaseModel):
+    title: str = Field(description="數據圖表主標題（繁體中文，6～16 字）")
+    subtitle: str = Field(description="副標題或單位說明（繁體中文，可留空）")
+    source: str = Field(description="右下角資料來源標註（例如 '資料來源：環境部 2025'）")
+    bars: list[ChartBar] = Field(description="2 到 5 筆可供比較的長條數據")
+
+
 class Scene(BaseModel):
-    chapter: str = Field(description="此片段所屬的章節名稱（繁體中文，用於 YouTube 章節時間軸）")
-    narration: str = Field(description="自然流暢的台灣繁體中文口語旁白，約 45～75 字（約 10～15 秒）")
+    chapter: str = Field(description="此片段所屬的簡短章節標題（繁體中文，6～14 字，會常駐顯示於畫面左上角膠囊）")
+    narration: str = Field(description="溫和科普說書風的台灣繁體中文口語旁白，約 75～110 字（念起來約 18～24 秒）")
     delivery_style: str = Field(
-        default="自然流暢、語調有抑揚頓挫的說書口吻",
-        description="給語音模型的語氣與情緒導演指令（繁體中文短句，例如「開頭壓低聲音製造懸念，在轉折處停頓」或「語氣轉為興奮清晰，強調重點數據」）",
+        description="簡短英文語氣風格詞，供 Gemini TTS speech_metadata 使用（例如 'warm, curious storytelling tone, steady pace'）"
     )
-    broll_keywords: list[str] = Field(
-        description="2 到 3 組簡短具體的英文 Pixabay 影片搜尋關鍵字（每組 1～3 個字，例如 'laptop coding'、'city night'、'server room'），避免抽象長句"
+    visual_type: str = Field(
+        description="'illustration'（紐約客雜誌風 AI 編輯插畫）或 'chart'（程式繪製的數據比較長條圖卡）"
+    )
+    image_prompt: str = Field(
+        description="英文概念插畫場景描述（純場景與視覺隱喻、無文字、無固定角色，例如 'a serene modern study desk with a glowing hourglass beside stacked books and a subtle city skyline outside the window'）"
+    )
+    chart: ChartSpec | None = Field(
+        default=None,
+        description="當 visual_type == 'chart' 時必填的數據比較長條圖規格；若為 'illustration' 則填 null",
+    )
+    badges: list[CalloutBadge] = Field(
+        default_factory=list,
+        description="0 到 2 個要浮現在畫面上的重點數據或來源膠囊卡（避免過多遮擋畫面）",
+    )
+    highlight_words: list[str] = Field(
+        default_factory=list,
+        description="1 到 3 個『完全出現在 narration 中』的關鍵數字或詞彙，字幕渲染時會自動變色為橘紅色高亮",
     )
 
 
 class VideoStoryboard(BaseModel):
     video_title: str = Field(description="吸引人的 YouTube 影片標題（繁體中文）")
+    hook_line_1: str = Field(description="開場 0:00 置中大標題第一行（白色，4～10 字，例如 '我們以為的真相'）")
+    hook_line_2: str = Field(description="開場 0:00 置中大標題第二行（橘紅色對比，4～10 字，例如 '其實早就被改寫？'）")
     video_description: str = Field(description="簡明扼要的影片簡介與核心重點摘要（繁體中文，2～4 段）")
     tags: list[str] = Field(description="5 到 10 個相關標籤")
     scenes: list[Scene] = Field(description="依序排列的分鏡列表")
@@ -102,28 +136,31 @@ def research_and_generate_storyboard(
     gemini_model: str,
     target_duration_minutes: int = 7,
     test_mode: bool = False,
-    enable_google_search: bool = True,
+    enable_google_search: bool | None = None,
 ) -> tuple[str, VideoStoryboard]:
     """
     兩階段生成：
-    1. 使用 Google Search Grounding 進行即時聯網研究，整理扎實的資料筆記。
-    2. 依據研究筆記生成結構化分鏡 JSON（旁白 + 英文 Pixabay 關鍵字 + 章節）。
+    1. 聯網研究（預設開啟 Google Search Grounding），整理具備具體數據、歷史脈絡與案例的研究筆記。
+    2. 生成「溫和科普說書風」v2 結構化分鏡 JSON（編輯插畫提示詞 + 數據圖表 + 膠囊卡 + 字幕高亮詞）。
     """
     client = genai.Client(api_key=gemini_api_key)
 
-    # 階段 1：聯網深度研究
-    research_prompt = f"""你是一位專業的深度知識型 YouTube 內容研究員。
-請針對以下主題進行最新網路資料搜尋與整理，產出一份結構清晰、有具體數據、案例與觀點的深度研究筆記（繁體中文）：
+    research_prompt = f"""你是一位專業的深度知識型 YouTube 內容研究員（風格類似《經濟學人》或高品質科普說書頻道）。
+請針對以下主題進行最新網路資料搜尋與整理，產出一份結構清晰、有具體數據、歷史故事、生活比喻與獨到洞察的深度研究筆記（繁體中文）：
 
 主題：{topic_title}
-補充重點：{topic_notes or '無特別限制，請涵蓋背景、現況、關鍵案例、深入洞察與實用結論'}
+補充重點：{topic_notes or '無特別限制，請涵蓋背景故事、關鍵數據比較、常見迷思與實用啟發'}
 
 要求：
-1. 優先引用近期最新趨勢、具體數字或知名案例，避免空泛說教。
-2. 拆分成 4～6 個有邏輯脈絡的章節大綱。
-3. 風格像高品質的科普/科技/財經深度解說頻道。
+1. 盡量蒐集至少 3～4 組可量化比較的具體數據與資料來源年份（之後會畫成影片裡的數據長條圖）。
+2. 規劃成 6～8 個節奏緊湊、標題吸睛的短章節大綱（每章約 45～65 秒）。
+3. 找出 2～3 個生動的生活化比喻或歷史小故事，讓複雜概念一聽就懂。
 """
-    use_search = enable_google_search
+    if enable_google_search is None:
+        use_search = os.getenv("ENABLE_GOOGLE_SEARCH", "true").strip().lower() == "true"
+    else:
+        use_search = enable_google_search
+
     if use_search:
         try:
             research_resp = _generate_with_retry(
@@ -152,26 +189,37 @@ def research_and_generate_storyboard(
         )
     research_notes = research_resp.text or ""
 
-    # 階段 2：轉化為分鏡腳本 JSON
     if test_mode:
-        target_scenes_desc = "4 到 5 個分鏡（總長約 45～60 秒的快速測試版）"
-        total_chars_desc = "約 200～280 字"
+        target_scenes_desc = "3 到 4 個分鏡（其中 1 個分鏡請設為 visual_type='chart' 展示數據長條圖，其餘為 'illustration'，總長約 60～80 秒）"
+        total_chars_desc = "約 280～360 字"
+        chapter_desc = "2 個章節"
     else:
-        approx_scenes = max(20, target_duration_minutes * 5)
-        approx_chars = target_duration_minutes * 260
-        target_scenes_desc = f"約 {approx_scenes - 5} 到 {approx_scenes + 5} 個分鏡（目標總時長約 {target_duration_minutes} 分鐘）"
+        approx_scenes = max(16, int(target_duration_minutes * 3.1))
+        approx_chars = target_duration_minutes * 270
+        target_scenes_desc = (
+            f"約 {approx_scenes - 2} 到 {approx_scenes + 2} 個分鏡（目標總時長約 {target_duration_minutes} 分鐘；"
+            f"其中 3 到 5 個數據比較分鏡設為 visual_type='chart'，其餘 16～20 個設為 'illustration'）"
+        )
         total_chars_desc = f"約 {approx_chars - 200}～{approx_chars + 200} 字"
+        chapter_desc = "6 到 8 個短章節（每章約 2～3 個分鏡，章節名簡短犀利或帶問號）"
 
-    storyboard_prompt = f"""請將以下研究筆記改寫成一支 YouTube 實拍 B-roll 解說影片的完整分鏡稿（台灣繁體中文口語）。
+    storyboard_prompt = f"""請將以下研究筆記改寫成一支「溫和科普說書風」的雜誌級 YouTube 解說影片分鏡稿（台灣繁體中文口語）。
 
 【主題】{topic_title}
 【目標規格】
 - 分鏡數量：{target_scenes_desc}
 - 總旁白字數：{total_chars_desc}
-- 每個分鏡（Scene）旁白約 45～75 字（念起來約 10～15 秒），語氣自然有節奏，適合台灣觀眾聽感，不要出現「大家好歡迎收看」這類冗長寒暄，開頭 15 秒直接用懸念或核心問題抓住注意力。
-- 相同章節的連續分鏡請使用完全一致的 `chapter` 名稱（共 4～6 個章節，開頭章節可叫「開場」或具象主題名）。
-- 每個分鏡的 `broll_keywords` 必須是 **簡短具體的英文視覺詞（1～3 個單字）**，適合在 Pixabay 免費影片庫搜尋（例如 `laptop coding`、`city night`、`laboratory scientist`、`solar panels`），不要寫超過 3 個字的長句，也不要寫 `efficiency`、`concept` 這類搜不到畫面的抽象詞。
-- 旁白中不要包含任何舞台指示、括號備註或 Markdown 符號（例如 **粗體**），只留要被唸出來的純文字。
+- 章節規劃：{chapter_desc}；同一章節的連續分鏡 `chapter` 名稱請完全一致。
+- **說書文筆要求**：
+  1. 語氣溫和、有好奇心、像在咖啡廳跟聰明朋友娓娓道來，善用生活比喻與歷史小故事。
+  2. 開頭前兩句直接丟出引人入勝的現象或反直覺問題，絕對不要寫「大家好歡迎收看」。
+  3. **嚴禁 AI 味連接詞**（禁用「首先、其次、再者、總而言之、綜上所述、值得注意的是」），改用自然口語轉折（例如「不過有趣的是」、「換個角度想」、「把時間倒回十年前」）。
+  4. 每個分鏡旁白約 75～110 字（念起來約 18～24 秒），純口語文字，不要包含舞台指示、括號備註或 Markdown 符號。
+- **視覺設計要求（紐約客／經濟學人雜誌編輯插畫風）**：
+  1. `visual_type='illustration'` 時，`image_prompt` 請用英文描繪**具象、有隱喻感、構圖乾淨的純場景**（不要指定任何文字出現在圖中，也不要出現固定卡通吉祥物）。
+  2. `visual_type='chart'` 時，務必填寫完整的 `chart` 物件（2～5 筆有意義的數值比較，並將最關鍵的 1 筆設 `highlight=true`）。
+  3. `badges`：約一半的分鏡可放 1～2 個精準的數據或來源膠囊（`cream` 放來源/客觀規格，`gold` 放重點結論）；不需要每段都塞滿。
+  4. `highlight_words`：每段挑 1～3 個「**完全一字不差出現在 narration 裡**」的重點數字或關鍵詞，讓字幕自動標成橘紅色。
 
 【研究筆記】
 {research_notes}
@@ -184,7 +232,7 @@ def research_and_generate_storyboard(
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=VideoStoryboard,
-            temperature=0.6,
+            temperature=0.65,
         ),
     )
 

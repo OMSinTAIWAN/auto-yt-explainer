@@ -20,7 +20,7 @@ def build_youtube_description(
         for ts, name in chapters:
             lines.append(f"{ts} {name}")
         lines.append("")
-    lines.append("（本影片由個人 AI 研究與剪輯 Agent 自動生成，實拍素材來源：Pixabay）")
+    lines.append("（本影片由個人 AI 研究與雜誌插畫剪輯 Agent 自動生成）")
     return "\n".join(lines).strip()
 
 

@@ -9,41 +9,91 @@ def _run_ffmpeg(args: list[str]) -> None:
     subprocess.run(cmd, check=True)
 
 
-def normalize_broll_segment(
-    input_video: Path,
+def render_image_scene_segment(
+    image_path: Path,
+    overlay_png: Path,
     output_video: Path,
     duration_sec: float,
+    ken_burns: bool = True,
+    zoom_out: bool = False,
+    intro_hook_png: Path | None = None,
+    intro_hook_sec: float = 3.5,
     width: int = 1920,
     height: int = 1080,
     fps: int = 30,
 ) -> Path:
     """
-    將單段 B-roll 統一轉成 1920x1080 30fps、靜音、自動循環並精準裁切至旁白秒數。
+    將單張 1920x1080 插畫或數據圖表卡轉成對應秒數的 30fps 影片片段：
+    - AI 插畫：加上滑順的緩慢推拉運鏡（Ken Burns）
+    - 數據圖表卡：保持畫面穩定清晰不晃動
+    - 疊加透明 UI 圖層（左上常駐章節膠囊 + 右上重點數據膠囊）
+    - 第一個分鏡可選在前 3.5 秒疊加置中雙色開場大標題 Hook
     """
     output_video.parent.mkdir(parents=True, exist_ok=True)
-    vf = (
-        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-        f"crop={width}:{height},"
-        f"fps={fps},"
-        f"format=yuv420p"
-    )
+    total_frames = max(1, int(round(duration_sec * fps)))
+
+    if ken_burns:
+        # 先微幅放大到 2560x1440 再 zoompan，避免緩慢縮放時出現像素跳動
+        if zoom_out:
+            z_expr = f"max(1.0,1.06-0.06*(on/{total_frames}))"
+        else:
+            z_expr = f"min(1.06,1.0+0.06*(on/{total_frames}))"
+        base_filter = (
+            f"[0:v]scale=2560:1440:flags=lanczos,"
+            f"zoompan=z='{z_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"d={total_frames}:s={width}x{height}:fps={fps},format=rgba[bg]"
+        )
+    else:
+        base_filter = (
+            f"[0:v]scale={width}:{height}:flags=lanczos,"
+            f"fps={fps},format=rgba[bg]"
+        )
+
+    inputs = [
+        "-loop",
+        "1",
+        "-t",
+        f"{duration_sec:.3f}",
+        "-i",
+        str(image_path),
+        "-loop",
+        "1",
+        "-t",
+        f"{duration_sec:.3f}",
+        "-i",
+        str(overlay_png),
+    ]
+
+    if intro_hook_png and intro_hook_png.exists():
+        inputs.extend(["-loop", "1", "-t", f"{duration_sec:.3f}", "-i", str(intro_hook_png)])
+        filter_complex = (
+            f"{base_filter};"
+            f"[bg][1:v]overlay=0:0:shortest=1[with_ui];"
+            f"[with_ui][2:v]overlay=0:0:enable='between(t,0,{intro_hook_sec:.2f})':shortest=1,"
+            f"format=yuv420p[vout]"
+        )
+    else:
+        filter_complex = (
+            f"{base_filter};"
+            f"[bg][1:v]overlay=0:0:shortest=1,format=yuv420p[vout]"
+        )
+
     _run_ffmpeg(
         [
-            "-stream_loop",
-            "-1",
-            "-i",
-            str(input_video),
+            *inputs,
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[vout]",
             "-t",
             f"{duration_sec:.3f}",
             "-an",
-            "-vf",
-            vf,
             "-c:v",
             "libx264",
             "-preset",
             "veryfast",
             "-crf",
-            "23",
+            "22",
             str(output_video),
         ]
     )
@@ -71,7 +121,7 @@ def _escape_ffmpeg_filter_path(path: Path) -> str:
 def render_final_video(
     normalized_video_segments: list[Path],
     audio_segments: list[Path],
-    master_srt: Path,
+    master_subtitle: Path,
     output_mp4: Path,
     work_dir: Path,
     bgm_file: Path | None = None,
@@ -79,7 +129,7 @@ def render_final_video(
     """
     1. 串接所有標準化影像片段
     2. 串接所有旁白音檔（並可選混入低音量 BGM）
-    3. 燒錄繁體中文字幕並輸出最終 1080p MP4
+    3. 燒錄 ASS 彩色高亮繁體中文字幕並輸出最終 1080p MP4
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -120,20 +170,23 @@ def render_final_video(
         ]
     )
 
-    srt_escaped = _escape_ffmpeg_filter_path(master_srt)
-    sub_style = (
-        "FontName=Noto Sans CJK TC,"
-        "FontSize=22,"
-        "PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,"
-        "BackColour=&H80000000,"
-        "BorderStyle=3,"
-        "Outline=2,"
-        "Shadow=0,"
-        "Alignment=2,"
-        "MarginV=36"
-    )
-    sub_filter = f"subtitles='{srt_escaped}':force_style='{sub_style}'"
+    sub_escaped = _escape_ffmpeg_filter_path(master_subtitle)
+    if master_subtitle.suffix.lower() == ".ass":
+        sub_filter = f"ass='{sub_escaped}'"
+    else:
+        sub_style = (
+            "FontName=Noto Sans CJK TC,"
+            "FontSize=22,"
+            "PrimaryColour=&H00FFFFFF,"
+            "OutlineColour=&H00000000,"
+            "BackColour=&H80000000,"
+            "BorderStyle=3,"
+            "Outline=2,"
+            "Shadow=0,"
+            "Alignment=2,"
+            "MarginV=36"
+        )
+        sub_filter = f"subtitles='{sub_escaped}':force_style='{sub_style}'"
 
     if bgm_file and bgm_file.exists():
         _run_ffmpeg(
