@@ -68,9 +68,10 @@ jobs:
           TTS_PROVIDER: ${{ vars.TTS_PROVIDER || 'gemini' }}
           GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' }}
           GEMINI_TTS_VOICE: ${{ vars.GEMINI_TTS_VOICE || 'Kore' }}
+          GEMINI_TTS_SPEED: ${{ vars.GEMINI_TTS_SPEED || '1.18' }}
           GEMINI_IMAGE_MODEL: ${{ vars.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-image' }}
           TTS_VOICE: ${{ vars.TTS_VOICE || 'zh-TW-HsiaoChenNeural' }}
-          TTS_RATE: ${{ vars.TTS_RATE || '+5%' }}
+          TTS_RATE: ${{ vars.TTS_RATE || '+15%' }}
           TARGET_DURATION_MINUTES: ${{ vars.TARGET_DURATION_MINUTES || '7' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

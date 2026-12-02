@@ -106,6 +106,7 @@ def main() -> None:
         gemini_api_key=settings.gemini_api_key,
         gemini_tts_model=settings.gemini_tts_model,
         gemini_tts_voice=settings.gemini_tts_voice,
+        gemini_tts_speed=settings.gemini_tts_speed,
     )
     scene_audios: list[SynthesizedSceneAudio] = []
     for idx, scene in enumerate(storyboard.scenes):

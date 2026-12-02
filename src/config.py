@@ -24,6 +24,7 @@ class Settings:
     tts_rate: str
     gemini_tts_model: str
     gemini_tts_voice: str
+    gemini_tts_speed: float
     gemini_image_model: str
     target_duration_minutes: int
     telegram_bot_token: str
@@ -45,9 +46,10 @@ def load_settings() -> Settings:
         youtube_privacy_status=os.getenv("YOUTUBE_PRIVACY_STATUS", "unlisted").strip(),
         tts_provider=os.getenv("TTS_PROVIDER", "gemini").strip().lower(),
         tts_voice=os.getenv("TTS_VOICE", "zh-TW-HsiaoChenNeural").strip(),
-        tts_rate=os.getenv("TTS_RATE", "+5%").strip(),
+        tts_rate=os.getenv("TTS_RATE", "+15%").strip(),
         gemini_tts_model=os.getenv("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip(),
         gemini_tts_voice=os.getenv("GEMINI_TTS_VOICE", "Kore").strip(),
+        gemini_tts_speed=float(os.getenv("GEMINI_TTS_SPEED", "1.18")),
         gemini_image_model=os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image").strip(),
         target_duration_minutes=int(os.getenv("TARGET_DURATION_MINUTES", "7")),
         telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),

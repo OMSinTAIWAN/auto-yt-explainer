@@ -145,13 +145,15 @@ class GeminiTTSProvider(TTSProvider):
         api_key: str,
         model: str = "gemini-3.8-flash-tts",
         voice_name: str = "Kore",
+        speed: float = 1.18,
         fallback_edge_voice: str = "zh-TW-HsiaoChenNeural",
-        fallback_edge_rate: str = "+5%",
+        fallback_edge_rate: str = "+15%",
     ) -> None:
         # Gemini TTS 的 speech_config 需要使用 v1beta API 版本
         self.client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
         self.model = model
         self.voice_name = voice_name
+        self.speed = max(0.5, min(2.0, float(speed)))
         self.fallback = EdgeTTSProvider(voice=fallback_edge_voice, rate=fallback_edge_rate)
 
     @staticmethod
@@ -165,35 +167,47 @@ class GeminiTTSProvider(TTSProvider):
         raise RuntimeError("Gemini TTS 回應中沒有包含音訊資料")
 
     @staticmethod
-    def _convert_to_mp3(raw_audio_bytes: bytes, mime_type: str, output_mp3: Path) -> None:
+    def _convert_to_mp3(
+        raw_audio_bytes: bytes,
+        mime_type: str,
+        output_mp3: Path,
+        speed: float = 1.0,
+    ) -> None:
         output_mp3.parent.mkdir(parents=True, exist_ok=True)
-        temp_wav = output_mp3.with_suffix(".tmp.wav")
+        is_mp3 = "audio/mpeg" in mime_type or "audio/mp3" in mime_type
+        temp_in = output_mp3.with_suffix(".tmp.mp3" if is_mp3 else ".tmp.wav")
 
-        if "audio/mpeg" in mime_type or "audio/mp3" in mime_type:
-            output_mp3.write_bytes(raw_audio_bytes)
-            return
-
-        if "audio/pcm" in mime_type or "audio/l16" in mime_type.lower() or not raw_audio_bytes.startswith(b"RIFF"):
+        if is_mp3:
+            if abs(speed - 1.0) < 0.01:
+                output_mp3.write_bytes(raw_audio_bytes)
+                return
+            temp_in.write_bytes(raw_audio_bytes)
+        elif "audio/pcm" in mime_type or "audio/l16" in mime_type.lower() or not raw_audio_bytes.startswith(b"RIFF"):
             # 解析取樣率（預設 24000 Hz, 16-bit mono PCM）
             rate_match = re.search(r"rate=(\d+)", mime_type)
             sample_rate = int(rate_match.group(1)) if rate_match else 24000
-            with wave.open(str(temp_wav), "wb") as wf:
+            with wave.open(str(temp_in), "wb") as wf:
                 wf.setnchannels(1)
                 wf.setsampwidth(2)
                 wf.setframerate(sample_rate)
                 wf.writeframes(raw_audio_bytes)
         else:
-            temp_wav.write_bytes(raw_audio_bytes)
+            temp_in.write_bytes(raw_audio_bytes)
 
-        subprocess.run(
+        ffmpeg_cmd = [
+            "ffmpeg",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(temp_in),
+        ]
+        if abs(speed - 1.0) >= 0.01:
+            # 使用不變調的 atempo 濾鏡加速語音，保持原聲線音高不失真
+            ffmpeg_cmd.extend(["-af", f"atempo={speed:.3f}"])
+        ffmpeg_cmd.extend(
             [
-                "ffmpeg",
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-i",
-                str(temp_wav),
                 "-ar",
                 "44100",
                 "-ac",
@@ -203,10 +217,10 @@ class GeminiTTSProvider(TTSProvider):
                 "-b:a",
                 "192k",
                 str(output_mp3),
-            ],
-            check=True,
+            ]
         )
-        temp_wav.unlink(missing_ok=True)
+        subprocess.run(ffmpeg_cmd, check=True)
+        temp_in.unlink(missing_ok=True)
 
     def synthesize_scene(
         self,
@@ -260,7 +274,7 @@ class GeminiTTSProvider(TTSProvider):
                     config=cfg,
                 )
                 audio_bytes, mime_type = self._extract_audio_bytes(response)
-                self._convert_to_mp3(audio_bytes, mime_type, output_audio_path)
+                self._convert_to_mp3(audio_bytes, mime_type, output_audio_path, speed=self.speed)
                 return probe_duration(output_audio_path)
             except Exception as exc:
                 last_exc = exc
@@ -292,6 +306,7 @@ def create_tts_provider(
     gemini_api_key: str = "",
     gemini_tts_model: str = "gemini-3.8-flash-tts",
     gemini_tts_voice: str = "Kore",
+    gemini_tts_speed: float = 1.18,
 ) -> TTSProvider:
     if provider_name == "gemini":
         if not gemini_api_key:
@@ -300,6 +315,7 @@ def create_tts_provider(
             api_key=gemini_api_key,
             model=gemini_tts_model,
             voice_name=gemini_tts_voice,
+            speed=gemini_tts_speed,
             fallback_edge_voice=voice,
             fallback_edge_rate=rate,
         )
