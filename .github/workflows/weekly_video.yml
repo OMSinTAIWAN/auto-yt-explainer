@@ -85,11 +85,12 @@ jobs:
           fi
           python -m src.main $ARGS
 
-      - name: Upload generated video as Artifact (for preview/testing)
-        if: ${{ github.event.inputs.skip_upload == 'true' || github.event.inputs.test_mode == 'true' }}
+      - name: Upload generated video as Artifact (for preview/testing or upload-failure backup)
+        if: ${{ failure() || github.event.inputs.skip_upload == 'true' || github.event.inputs.test_mode == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: generated-video
+          if-no-files-found: ignore
           path: |
             output/*/final_video.mp4
             output/*/storyboard.json
