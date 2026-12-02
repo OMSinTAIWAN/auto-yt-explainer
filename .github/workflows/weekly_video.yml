@@ -34,7 +34,7 @@ permissions:
 jobs:
   build-and-publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -72,7 +72,7 @@ jobs:
           GEMINI_IMAGE_MODEL: ${{ vars.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-image' }}
           TTS_VOICE: ${{ vars.TTS_VOICE || 'zh-TW-HsiaoChenNeural' }}
           TTS_RATE: ${{ vars.TTS_RATE || '+15%' }}
-          TARGET_DURATION_MINUTES: ${{ vars.TARGET_DURATION_MINUTES || '7' }}
+          TARGET_DURATION_MINUTES: ${{ vars.TARGET_DURATION_MINUTES || '10' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |

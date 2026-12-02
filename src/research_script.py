@@ -134,7 +134,7 @@ def research_and_generate_storyboard(
     topic_notes: str,
     gemini_api_key: str,
     gemini_model: str,
-    target_duration_minutes: int = 7,
+    target_duration_minutes: int = 10,
     test_mode: bool = False,
     enable_google_search: bool | None = None,
 ) -> tuple[str, VideoStoryboard]:
@@ -194,14 +194,17 @@ def research_and_generate_storyboard(
         total_chars_desc = "約 280～360 字"
         chapter_desc = "2 個章節"
     else:
-        approx_scenes = max(16, int(target_duration_minutes * 3.1))
-        approx_chars = target_duration_minutes * 270
+        approx_scenes = max(20, int(target_duration_minutes * 3.0))
+        # 搭配 1.18x 語速，每分鐘約需 310 字繁體中文旁白
+        approx_chars = target_duration_minutes * 310
+        chart_min = max(3, target_duration_minutes // 3)
+        chart_max = max(5, target_duration_minutes // 2)
         target_scenes_desc = (
             f"約 {approx_scenes - 2} 到 {approx_scenes + 2} 個分鏡（目標總時長約 {target_duration_minutes} 分鐘；"
-            f"其中 3 到 5 個數據比較分鏡設為 visual_type='chart'，其餘 16～20 個設為 'illustration'）"
+            f"其中 {chart_min} 到 {chart_max} 個數據比較分鏡設為 visual_type='chart'，其餘設為 'illustration'）"
         )
-        total_chars_desc = f"約 {approx_chars - 200}～{approx_chars + 200} 字"
-        chapter_desc = "6 到 8 個短章節（每章約 2～3 個分鏡，章節名簡短犀利或帶問號）"
+        total_chars_desc = f"約 {approx_chars - 250}～{approx_chars + 250} 字"
+        chapter_desc = "7 到 9 個短章節（每章約 3～4 個分鏡，章節名簡短犀利或帶問號）"
 
     storyboard_prompt = f"""請將以下研究筆記改寫成一支「溫和科普說書風」的雜誌級 YouTube 解說影片分鏡稿（台灣繁體中文口語）。
 
