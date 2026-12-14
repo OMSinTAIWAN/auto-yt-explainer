@@ -1,9 +1,10 @@
 name: Weekly Auto YouTube Explainer
 
 on:
-  schedule:
-    # 每週六台灣時間早上 08:00（UTC 00:00）自動執行
-    - cron: "0 0 * * 6"
+  # 已依使用者要求暫停每週自動排程，待重啟專案時再取消註解：
+  # schedule:
+  #   # 每週六台灣時間早上 08:00（UTC 00:00）自動執行
+  #   - cron: "0 0 * * 6"
   workflow_dispatch:
     inputs:
       test_mode:
@@ -32,25 +33,7 @@ permissions:
   contents: write
 
 jobs:
-  check-schedule:
-    runs-on: ubuntu-latest
-    outputs:
-      should_run: ${{ steps.check.outputs.should_run }}
-    steps:
-      - id: check
-        run: |
-          PAUSE_UNTIL="2026-12-06"
-          TODAY_UTC="$(date -u +%Y-%m-%d)"
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$TODAY_UTC" \< "$PAUSE_UNTIL" ]; then
-            echo "本週自動排程已暫停（暫停至 $PAUSE_UNTIL UTC，下週六自動恢復）。"
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-          fi
-
   build-and-publish:
-    needs: check-schedule
-    if: ${{ needs.check-schedule.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
